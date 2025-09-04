@@ -1,0 +1,13 @@
+# Ficheiro: desafio-convem/.gitignore
+
+# Backend (Go & Serverless)
+convem-challenge-backend/.env
+convem-challenge-backend/bin/
+convem-challenge-backend/bootstrap
+convem-challenge-backend/.serverless/
+
+# Frontend (Next.js)
+convem-challenge-frontend/node_modules/
+convem-challenge-frontend/.next/
+convem-challenge-frontend/.env.local
+convem-challenge-frontend/out/

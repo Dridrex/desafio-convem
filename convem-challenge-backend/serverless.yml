@@ -1,0 +1,135 @@
+service: convem-challenge-backend
+frameworkVersion: '^4.0'
+
+provider:
+  name: aws
+  runtime: provided.al2023
+  architecture: x86_64
+  region: us-east-1
+
+  deploymentBucket:
+    name: convem-challenge-deploy-bucket-${aws:accountId}
+
+  iam:
+    role:
+      statements:
+        - Effect: "Allow"
+          Action:
+            - "dynamodb:PutItem"
+            - "dynamodb:GetItem"
+            - "dynamodb:UpdateItem"
+            - "dynamodb:Query"
+            - "dynamodb:Scan"
+          Resource: 
+            - "arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/Transactions"
+            - "arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/Transactions/index/AsaasIdIndex"
+            - "arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/Transactions/index/StatusIndex" # <-- Adicione esta linha
+
+        - Effect: "Allow"
+          Action: [ "sqs:SendMessage" ]
+          Resource: 
+            - !GetAtt CashInConfirmationsQueue.Arn
+            - !GetAtt CashOutConfirmationsQueue.Arn
+        - Effect: "Allow"
+          Action:
+            - "sqs:ReceiveMessage"
+            - "sqs:DeleteMessage"
+            - "sqs:GetQueueAttributes"
+          Resource: 
+            - !GetAtt CashInConfirmationsQueue.Arn
+            - !GetAtt CashOutConfirmationsQueue.Arn
+
+package:
+  individually: true
+
+functions:
+  createPixQRCode:
+    handler: bootstrap
+    package:
+      artifact: bin/createPixQRCode.zip
+    environment:
+      DYNAMODB_TABLE_NAME: Transactions
+      ASAAS_API_KEY: ${env:ASAAS_API_KEY}
+    events:
+      - httpApi:
+          path: /pix/cash-in
+          method: post
+          cors: true
+
+  cashinWebhook:
+    handler: bootstrap
+    package:
+      artifact: bin/cashinWebhook.zip
+    environment:
+      SQS_QUEUE_URL: !Ref CashInConfirmationsQueue
+    events:
+      - httpApi:
+          path: /webhook/cash-in
+          method: post
+  
+  processCashinConfirmation:
+    handler: bootstrap
+    package:
+      artifact: bin/processCashinConfirmation.zip
+    environment:
+      DYNAMODB_TABLE_NAME: Transactions
+    events:
+      - sqs:
+          arn: !GetAtt CashInConfirmationsQueue.Arn
+          batchSize: 1
+
+  createCashOut:
+    handler: bootstrap
+    package:
+      artifact: bin/createCashOut.zip
+    environment:
+      DYNAMODB_TABLE_NAME: Transactions
+      ASAAS_API_KEY: ${env:ASAAS_API_KEY}
+    events:
+      - httpApi:
+          path: /pix/cash-out
+          method: post
+
+  cashOutWebhook:
+    handler: bootstrap
+    package:
+      artifact: bin/cashOutWebhook.zip
+    environment:
+      SQS_CASHOUT_QUEUE_URL: !Ref CashOutConfirmationsQueue
+    events:
+      - httpApi:
+          path: /webhook/cash-out
+          method: post
+
+  processCashOutConfirmation:
+    handler: bootstrap
+    package:
+      artifact: bin/processCashOutConfirmation.zip
+    environment:
+      DYNAMODB_TABLE_NAME: Transactions
+    events:
+      - sqs:
+          arn: !GetAtt CashOutConfirmationsQueue.Arn
+          batchSize: 1
+  
+  getTransactions:
+    handler: bootstrap
+    package:
+      artifact: bin/getTransactions.zip
+    environment:
+      DYNAMODB_TABLE_NAME: Transactions
+    events:
+      - httpApi:
+          path: /transactions
+          method: get
+
+resources:
+  Resources:
+    CashInConfirmationsQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: cash-in-confirmations-queue-dev
+    CashOutConfirmationsQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: cash-out-confirmations-queue-dev
